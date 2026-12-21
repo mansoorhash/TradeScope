@@ -27,8 +27,16 @@ TradeScope currently allows the user to:
 * View 1, 2, 4, or 6 trading sessions in the same interface
 * Preserve generated session data when changing the chart count
 * Fetch only the missing sessions after increasing the chart count
+* Open multiple stock, leveraged-long, and leveraged-short positions per chart
+* Track buying power and realized/unrealized profit and loss
+* Close, flip, or automatically liquidate individual leveraged positions
+* Configure stop-loss and take-profit percentages for every position
+* Automatically execute stop-loss, take-profit, and liquidation triggers from candle highs/lows
+* Aggregate candles from the recorded interval up to 30-minute timeframes
+* Pan charts through revealed time and price data without exposing future candles
+* Inspect visual risk/reward guides and add named dotted price lines
 
-The playback system provides the foundation for testing strategies without exposing later candles in a session. Trade execution and performance reporting are not implemented yet.
+The playback and simulated execution systems allow manual strategy testing without exposing later candles in a session.
 
 ## Why Random Trading Days?
 
@@ -49,9 +57,9 @@ Display the First 30 One-Minute Candles
     ↓
 Run, Stop, or Resume Sequential Playback
     ↓
-Apply Trading Strategy (planned)
+Place or Manage Simulated Positions
     ↓
-Simulate Trades and Evaluate Performance (planned)
+Evaluate Per-Chart and Total P&L
 ```
 
 This allows a strategy to be tested against historical market conditions without deliberately selecting favorable or familiar trading sessions.
@@ -108,6 +116,13 @@ Each chart displays:
 * candle bodies
 * high/low wicks
 * intraday price movement
+* timeframe, price, and time scales
+* precise OHLC hover information
+* crosshair price/time inspection
+
+Charts support mouse-wheel timeframe aggregation and bounded two-dimensional panning. Holding **Ctrl** while using the wheel zooms the price scale instead. Horizontal movement is limited to candles already revealed by playback, and reserved space on the right shows where future candles will appear.
+
+Trade-ticket stop-loss and take-profit values are execution rules only; they never add chart drawings or change chart scaling. The independent **Drawing** menu provides long/short risk-reward tools with translucent reward/risk zones and midpoint percentages. It also provides named price lines; Ctrl-clicking a custom price line renames it.
 
 ### Multiple Session Comparison
 
@@ -141,6 +156,8 @@ The control panel separates data loading from playback:
 * **Run Backtest** starts or resumes candle playback.
 * **Stop Backtest** pauses playback.
 
+Chart-count and data-generation controls are locked during playback so the active simulation cannot be structurally changed mid-run.
+
 ## Supported Stocks
 
 The current stock selector includes:
@@ -155,7 +172,7 @@ Additional symbols can be added as the application develops.
 
 ## Backtesting Workflow
 
-The current application implements historical data retrieval, visualization, and sequential candle playback. Strategy decisions, simulated positions, and performance metrics remain planned.
+The current application implements historical data retrieval, visualization, sequential playback, manual trade entry, position management, liquidation, and live P&L reporting.
 
 The backtesting workflow is:
 
@@ -166,29 +183,18 @@ Candle Conversion (implemented)
         ↓
 Rolling Sequential Playback (implemented)
         ↓
-Entry / Exit Decisions (planned)
+Manual Entry / Exit Decisions (implemented)
         ↓
-Simulated Positions (planned)
+Simulated Positions (implemented)
         ↓
-Performance Metrics (planned)
+Per-Chart and Total P&L (implemented)
 ```
 
-A user-defined strategy could eventually determine when to:
-
-* enter a trade
-* exit a trade
-* go long
-* go short
-* place stop losses
-* define profit targets
-
-TradeScope could then calculate results across multiple randomly selected sessions.
+The workflow is intentionally manual. TradeScope calculates position and chart results across multiple randomly selected sessions without assuming or documenting any unconfirmed automation roadmap.
 
 ## Historical Data vs. Candle Generation
 
-An early `BacktestEngine` component was created with the idea of generating future candles during a simulation.
-
-The current direction of the project does not require artificial future-candle generation.
+TradeScope does not generate artificial future candles.
 
 Because complete historical market sessions are already available through Alpaca, the application can instead progress through real historical candles sequentially.
 
@@ -220,26 +226,36 @@ TradeScope/
 ├── StockBacktester.java
 │
 ├── api/
-│   ├── Stocks.java
-│   └── account.java
+│   └── Stocks.java
 │
 ├── backtester/
 │   ├── BacktesterController.java
 │   ├── BacktesterGUI.java
+│   ├── TradingController.java
 │   │
 │   ├── chart/
+│   │   ├── CandleAggregator.java
 │   │   ├── CandlestickChart.java
-│   │   └── ChartPanel.java
-│   │
-│   ├── engine/
-│   │   └── BacktestEngine.java
+│   │   ├── CandlestickPainter.java
+│   │   ├── ChartPanel.java
+│   │   ├── NamedPriceLine.java
+│   │   ├── RiskRewardDrawing.java
+│   │   └── RiskRewardManager.java
 │   │
 │   ├── models/
-│   │   └── Candle.java
+│   │   ├── BacktestPortfolio.java
+│   │   ├── BacktestSession.java
+│   │   ├── Candle.java
+│   │   ├── Position.java
+│   │   └── TradeType.java
 │   │
 │   └── ui/
 │       ├── ChartGridPanel.java
-│       └── ControlPanel.java
+│       ├── ControlPanel.java
+│       ├── PnLSummaryPanel.java
+│       ├── PositionsPanel.java
+│       ├── PositionView.java
+│       └── TradeTicketPanel.java
 │
 └── stockSelector/
     └── StockSelectorGUI.java
@@ -276,7 +292,7 @@ This structure separates:
 * data models
 * UI components
 * chart rendering
-* future backtesting logic
+* portfolio and position accounting
 
 ## Main Components
 
@@ -314,6 +330,14 @@ Responsibilities include:
 * updating each chart with a rolling 30-candle window
 * coordinating generate, fill, run, and stop controls
 
+### `TradingController`
+
+Coordinates simulated orders, position flips, buying power, risk triggers, and P&L presentation. Trading rules remain separate from historical-data playback and independent chart drawings.
+
+### `BacktestPortfolio` and `Position`
+
+Domain classes responsible for open positions, required margin, liquidation, stop-loss/take-profit prices, realized P&L, and per-chart portfolio state.
+
 ### `Stocks`
 
 Handles communication with Alpaca's historical stock-data API.
@@ -331,19 +355,13 @@ Close
 Volume
 ```
 
-### `CandlestickChart`
+### `CandlestickChart` and `CandlestickPainter`
 
-Custom Swing component responsible for drawing historical OHLC candles.
+The interactive chart owns viewport, zoom, pan, and hover state. Rendering is delegated to a dedicated painter so chart interaction and drawing remain separate responsibilities.
 
 ### `ChartGridPanel`
 
 Controls the layout of multiple historical trading sessions.
-
-### `BacktestEngine`
-
-An experimental component created during the initial backtesting design.
-
-The original implementation explored future-candle generation, but the current project direction is to use sequential real historical candles instead.
 
 ## Tech Stack
 
@@ -450,21 +468,18 @@ TradeScope is an active portfolio project.
 * generated-data preservation when changing the chart count
 * on-demand loading for missing charts
 * retry behavior for unavailable or failed historical-data requests
+* manual stock, leveraged-long, and leveraged-short execution
+* multiple independent positions per chart
+* live buying-power and order-value previews
+* per-position close and confirmed flip controls
+* isolated-margin liquidation simulation using candle highs and lows
+* configurable stop-loss/take-profit execution plus independent chart risk/reward tools
+* Ctrl+wheel price zoom and named dotted price annotations
+* realized and unrealized P&L by chart and in total
+* bounded chart panning, candle aggregation, OHLC hover, and crosshair inspection
+* playback-safe locking of chart-data controls
 
-### Planned
-
-* strategy interfaces
-* configurable entry and exit rules
-* simulated orders
-* position tracking
-* profit and loss calculations
-* stop-loss simulation
-* take-profit simulation
-* win/loss statistics
-* strategy performance metrics
-* configurable historical periods
-* additional stocks
-* strategy comparison
+No additional features or major improvements are currently confirmed. The application may receive minor refinements and maintenance updates as needed, but there is no committed roadmap beyond the functionality documented above.
 
 ## Project Goals
 

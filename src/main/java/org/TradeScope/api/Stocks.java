@@ -18,6 +18,8 @@ import markets.alpaca.client.openapi.data.model.StockBar;
 
 
 public class Stocks {
+    public static final int BAR_TIMEFRAME_MINUTES = 1;
+
     public Map<LocalDate, List<StockBar>> getRandomDays(String stockname, int count) {
 
         Map<LocalDate, List<StockBar>> randomDays = new LinkedHashMap<>();
@@ -44,7 +46,7 @@ public class Stocks {
                 try {
                     var response = stockApi.stockBarSingle(
                         stockname,
-                        "1Min",
+                        BAR_TIMEFRAME_MINUTES + "Min",
                         start,
                         end,
                         10000,

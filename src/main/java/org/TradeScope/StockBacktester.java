@@ -1,18 +1,13 @@
-/*
- * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
- */
-
 package org.TradeScope;
-import org.TradeScope.api.account;
-import org.TradeScope.stockSelector.StockSelectorGUI;
 
-/**
- *
- * @author Mansoor Hashemi
- */
-public class StockBacktester {
-    public static void main(String[] args){
-        account apiFetch = new account();
-        StockSelectorGUI myGui = new StockSelectorGUI();
+import org.TradeScope.stockSelector.StockSelectorGUI;
+import javax.swing.SwingUtilities;
+
+public final class StockBacktester {
+
+    private StockBacktester() { }
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(StockSelectorGUI::new);
     }
 }

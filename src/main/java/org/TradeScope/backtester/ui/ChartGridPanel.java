@@ -14,14 +14,9 @@ public class ChartGridPanel extends JPanel {
 
     private final List<ChartPanel> charts;
 
-    private final List<List<Candle>> chartData;
-    private final List<Integer> playbackIndexes;
-
     public ChartGridPanel() {
 
         charts = new ArrayList<>();
-        chartData = new ArrayList<>();
-        playbackIndexes = new ArrayList<>();
 
         setLayout(
             new GridLayout(
@@ -91,8 +86,6 @@ public class ChartGridPanel extends JPanel {
                     new ChartPanel(i + 1);
 
             charts.add(chartPanel);
-            chartData.add(new ArrayList<>());
-            playbackIndexes.add(0);
 
             add(chartPanel);
         }
@@ -103,7 +96,8 @@ public class ChartGridPanel extends JPanel {
 
     public void setChartData(
             int chartIndex,
-            List<Candle> candles
+            List<Candle> candles,
+            int recordedTimeframeMinutes
     ) {
 
         if (
@@ -116,7 +110,7 @@ public class ChartGridPanel extends JPanel {
         charts
             .get(chartIndex)
             .getCandlestickChart()
-            .setCandles(candles);
+            .setCandles(candles, recordedTimeframeMinutes);
     }
 
     public ChartPanel getChart(int index) {
@@ -128,7 +122,35 @@ public class ChartGridPanel extends JPanel {
         return charts.get(index);
     }
 
-    public int getChartCount() {
-        return charts.size();
+    public void beginPriceLineDrawing() {
+        for (ChartPanel chart : charts) {
+            chart.getCandlestickChart().setLineDrawingMode(
+                true,
+                this::cancelPriceLineDrawing
+            );
+        }
     }
+
+    public void beginRiskRewardDrawing(boolean shortPosition) {
+        for (ChartPanel chart : charts) {
+            chart.getCandlestickChart().setRiskRewardDrawingMode(
+                true,
+                shortPosition,
+                this::cancelPriceLineDrawing
+            );
+        }
+    }
+
+    public void cancelPriceLineDrawing() {
+        for (ChartPanel chart : charts) {
+            chart.getCandlestickChart().setLineDrawingMode(false, null);
+        }
+    }
+
+    public void clearDrawings() {
+        for (ChartPanel chart : charts) {
+            chart.getCandlestickChart().clearDrawings();
+        }
+    }
+
 }

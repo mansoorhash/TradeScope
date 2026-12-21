@@ -1,278 +1,194 @@
 package org.TradeScope.backtester;
 
-import javax.naming.ldap.Control;
-import javax.swing.JOptionPane;
-
 import markets.alpaca.client.openapi.data.model.StockBar;
-
 import org.TradeScope.api.Stocks;
+import org.TradeScope.backtester.models.BacktestSession;
 import org.TradeScope.backtester.models.Candle;
 import org.TradeScope.backtester.ui.ChartGridPanel;
 import org.TradeScope.backtester.ui.ControlPanel;
+import org.TradeScope.backtester.ui.PnLSummaryPanel;
 
+import javax.swing.JOptionPane;
+import javax.swing.Timer;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-public class BacktesterController {
+public final class BacktesterController {
 
-    private final ControlPanel controlPanel;
-    private final ChartGridPanel chartGridPanel;
-
-    private final Stocks stocks;
-    private final List<List<Candle>> generatedChartData = new ArrayList<>();
-    private final List<Integer> playbackPositions = new ArrayList<>();
     private static final int INITIAL_WINDOW_SIZE = 30;
+    private static final int PLAYBACK_DELAY_MILLISECONDS = 500;
 
-    private javax.swing.Timer backtestTimer;
+    private final ControlPanel controls;
+    private final ChartGridPanel chartGrid;
+    private final Stocks stocks = new Stocks();
+    private final BacktestSession session = new BacktestSession(INITIAL_WINDOW_SIZE);
+    private final TradingController trading;
+
+    private Timer playbackTimer;
 
     public BacktesterController(
-        ControlPanel controlPanel,
-        ChartGridPanel chartGridPanel
+        ControlPanel controls,
+        ChartGridPanel chartGrid,
+        PnLSummaryPanel pnlSummary
     ) {
-        this.controlPanel = controlPanel;
-        this.chartGridPanel = chartGridPanel;
-
-        this.stocks = new Stocks();
-        setupListeners();
+        this.controls = controls;
+        this.chartGrid = chartGrid;
+        this.trading = new TradingController(
+            controls,
+            pnlSummary,
+            session,
+            () -> playbackTimer
+        );
+        installListeners(pnlSummary);
     }
 
-    private void setupListeners() {
-
-        controlPanel.addChartCountListener(e -> {
-            int chartCount = controlPanel.getChartCount();
-
-            chartGridPanel.setChartCount(
-                chartCount
-            );
-
+    private void installListeners(PnLSummaryPanel pnlSummary) {
+        controls.addChartCountListener(event -> {
+            int chartCount = controls.getChartCount();
+            chartGrid.setChartCount(chartCount);
+            controls.setTradeChartCount(chartCount);
+            pnlSummary.setChartCount(chartCount);
+            trading.resize(chartCount);
             restoreChartData();
             updateFillButton();
         });
-
-        controlPanel.addFillMissingListener(e -> {
-            fillMissingData();
-        });
-
-        controlPanel.addGenerateDataListener(e -> {
-            generateDates();
-        });
-
-        controlPanel.addRunListener(e -> {
-            runBacktest();
-        });
-
-        controlPanel.addStopListener(e -> {
-            stopBacktest();
-        });
+        controls.addFillMissingListener(event -> fillMissingData());
+        controls.addGenerateDataListener(event -> generateData());
+        controls.addRunListener(event -> runBacktest());
+        controls.addStopListener(event -> stopBacktest());
     }
 
-    private void generateDates() {
-        int chartCount = controlPanel.getChartCount();
-        String selectedStock = controlPanel.getSelectedStock();
+    private void generateData() {
+        int chartCount = controls.getChartCount();
+        Map<LocalDate, List<StockBar>> randomDays = stocks.getRandomDays(
+            controls.getSelectedStock(),
+            chartCount
+        );
 
-        Map<LocalDate, List<StockBar>> randomDays =
-            stocks.getRandomDays(
-                selectedStock,
-                chartCount
-            );
-
-        generatedChartData.clear();
-        playbackPositions.clear();
-
-        int chartIndex = 0;
-
-        for (
-            Map.Entry<LocalDate, List<StockBar>> entry
-            : randomDays.entrySet()
-        ) {
-
-            List<StockBar> bars = entry.getValue();
-            List<Candle> candles = convertBarsToCandles(bars);
-
-            generatedChartData.add(candles);
-
-            int startingPosition =
-                Math.min(
-                    INITIAL_WINDOW_SIZE,
-                    candles.size()
-                );
-
-            playbackPositions.add(startingPosition);
-            showCurrentWindow(chartIndex);
-            chartIndex++;
+        session.clear();
+        for (List<StockBar> bars : randomDays.values()) {
+            session.addChart(convertBarsToCandles(bars));
+            showCurrentWindow(session.getChartCount() - 1);
         }
 
         updateFillButton();
+        trading.updateSummary();
     }
 
     private void fillMissingData() {
+        int missingCount = controls.getChartCount() - session.getChartCount();
+        if (missingCount <= 0) {
+            return;
+        }
 
-        int requestedChartCount = controlPanel.getChartCount();
-        int existingDataCount = generatedChartData.size();
-        int missingCount = requestedChartCount - existingDataCount;
-
-        if (missingCount <= 0) return;
-
-        String selectedStock = controlPanel.getSelectedStock();
-        Map<LocalDate, List<StockBar>> newDays =
-            stocks.getRandomDays(
-                selectedStock,
-                missingCount
-            );
-
-        for (Map.Entry<LocalDate, List<StockBar>> entry: newDays.entrySet()) {
-
-            List<Candle> candles =
-                convertBarsToCandles(
-                    entry.getValue()
-                );
-
-            generatedChartData.add(candles);
-
-            int startingPosition =
-                Math.min(
-                    INITIAL_WINDOW_SIZE,
-                    candles.size()
-                );
-
-            playbackPositions.add(startingPosition);
+        Map<LocalDate, List<StockBar>> newDays = stocks.getRandomDays(
+            controls.getSelectedStock(),
+            missingCount
+        );
+        for (List<StockBar> bars : newDays.values()) {
+            session.addChart(convertBarsToCandles(bars));
         }
 
         restoreChartData();
         updateFillButton();
     }
 
-    private void updateFillButton() {
-
-        boolean missingCharts = (!generatedChartData.isEmpty() && controlPanel.getChartCount() > generatedChartData.size());
-
-        controlPanel.setFillMissingEnabled(missingCharts);
-    }
-
     private void runBacktest() {
-        if (generatedChartData.isEmpty()) {
-
+        if (session.getChartCount() == 0) {
             JOptionPane.showMessageDialog(
-                controlPanel,
+                controls,
                 "Please generate data before running the backtest.",
                 "Data Not Generated",
                 JOptionPane.ERROR_MESSAGE
             );
-
+            return;
+        }
+        if (playbackTimer != null && playbackTimer.isRunning()) {
             return;
         }
 
-        if (backtestTimer != null && backtestTimer.isRunning()) return;
-
-        backtestTimer =
-            new javax.swing.Timer(
-                500,
-                e -> advanceBacktest()
-            );
-        controlPanel.setRunButtonEnabled(false);
-        controlPanel.setStopButtonEnabled(true);
-
-        backtestTimer.start();
+        playbackTimer = new Timer(
+            PLAYBACK_DELAY_MILLISECONDS,
+            event -> advanceBacktest()
+        );
+        controls.setRunButtonEnabled(false);
+        controls.setStopButtonEnabled(true);
+        controls.setChartSettingsEnabled(false);
+        playbackTimer.start();
     }
 
     private void advanceBacktest() {
-
-        boolean anyChartStillRunning = false;
-
-        for (int i = 0; i < generatedChartData.size(); i++) {
-            List<Candle> candles = generatedChartData.get(i);
-
-            int position = playbackPositions.get(i);
-
-            if (position < candles.size()) {
-                position++;
-                playbackPositions.set(
-                    i,
-                    position
-                );
-                showCurrentWindow(i);
-                anyChartStillRunning = true;
+        boolean anyChartAdvanced = false;
+        for (int chartIndex = 0; chartIndex < session.getChartCount(); chartIndex++) {
+            if (session.advance(chartIndex)) {
+                showCurrentWindow(chartIndex);
+                anyChartAdvanced = true;
             }
         }
 
-        if (!anyChartStillRunning) {
-            backtestTimer.stop();
-            System.out.println("Backtest complete");
+        trading.processRiskTriggers();
+        trading.updateSummary();
+        if (!anyChartAdvanced) {
+            finishPlayback();
         }
     }
 
     private void stopBacktest() {
-        if (backtestTimer != null && backtestTimer.isRunning()) {
-            backtestTimer.stop();
+        if (playbackTimer != null) {
+            playbackTimer.stop();
         }
+        finishPlayback();
+    }
 
-        System.out.println("Backtest stopped");
-        controlPanel.setStopButtonEnabled(false);
-        controlPanel.setRunButtonEnabled(true);
+    private void finishPlayback() {
+        if (playbackTimer != null) {
+            playbackTimer.stop();
+        }
+        controls.setStopButtonEnabled(false);
+        controls.setRunButtonEnabled(true);
+        controls.setChartSettingsEnabled(true);
+        updateFillButton();
     }
 
     private void restoreChartData() {
-
-        int chartCount = controlPanel.getChartCount();
-        int chartsToRestore =
-            Math.min(
-                chartCount,
-                generatedChartData.size()
-            );
-
-        for (int i = 0; i < chartsToRestore; i++) {
-            showCurrentWindow(i);
+        int chartsToRestore = Math.min(
+            controls.getChartCount(),
+            session.getChartCount()
+        );
+        for (int chartIndex = 0; chartIndex < chartsToRestore; chartIndex++) {
+            showCurrentWindow(chartIndex);
         }
     }
 
     private void showCurrentWindow(int chartIndex) {
-
-        List<Candle> candles = generatedChartData.get(chartIndex);
-
-        int position = playbackPositions.get(chartIndex);
-
-        int start =
-            Math.max(
-                0,
-                position - INITIAL_WINDOW_SIZE
-            );
-
-        List<Candle> visibleCandles = new ArrayList<>(
-            candles.subList(
-                start,
-                position
-            )
-        );
-
-        chartGridPanel.setChartData(
+        chartGrid.setChartData(
             chartIndex,
-            visibleCandles
+            session.getRevealedCandles(chartIndex),
+            Stocks.BAR_TIMEFRAME_MINUTES
         );
+        controls.setTradeMarketPrice(chartIndex, session.getCurrentPrice(chartIndex));
     }
 
-    private List<Candle> convertBarsToCandles(
-        List<StockBar> bars
-    ) {
+    private void updateFillButton() {
+        boolean missingCharts = session.getChartCount() > 0
+            && controls.getChartCount() > session.getChartCount();
+        controls.setFillMissingEnabled(missingCharts);
+    }
 
-        List<Candle> candles = new ArrayList<>();
-
+    private List<Candle> convertBarsToCandles(List<StockBar> bars) {
+        List<Candle> candles = new ArrayList<>(bars.size());
         for (StockBar bar : bars) {
-
-            Candle candle =
-                new Candle(
-                    bar.getT().toLocalDateTime(),
-                    bar.getO().doubleValue(),
-                    bar.getH().doubleValue(),
-                    bar.getL().doubleValue(),
-                    bar.getC().doubleValue(),
-                    bar.getV().longValue()
-                );
-
-            candles.add(candle);
+            candles.add(new Candle(
+                bar.getT().toLocalDateTime(),
+                bar.getO().doubleValue(),
+                bar.getH().doubleValue(),
+                bar.getL().doubleValue(),
+                bar.getC().doubleValue(),
+                bar.getV().longValue()
+            ));
         }
-
         return candles;
     }
 }

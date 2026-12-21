@@ -1,54 +1,44 @@
 package org.TradeScope.stockSelector;
 
 import org.TradeScope.backtester.BacktesterGUI;
-import java.awt.BorderLayout;
-import java.awt.GridLayout;
+
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.GridLayout;
 
-public class StockSelectorGUI{
-    private JFrame frame;
-    private JPanel panel;
-    private String selectedStock;
-    private JButton button;
-    private JLabel label = new JLabel("Select a stock: ");
-    private String[] stockList = {"AAPL", "MSFT", "NVDA", "AMZN", "TSLA"};
-    private JComboBox<String> dropdown;
+public final class StockSelectorGUI {
 
+    private static final String[] SUPPORTED_STOCKS = {
+        "AAPL", "MSFT", "NVDA", "AMZN", "TSLA"
+    };
 
     public StockSelectorGUI() {
-        frame = new JFrame();
-        panel = new JPanel();
-
-        button = new JButton("Select");
-        button.addActionListener(e -> {
-            new BacktesterGUI(selectedStock);
+        JFrame frame = new JFrame("TradeScope - Stock Selector");
+        JComboBox<String> stocks = new JComboBox<>(SUPPORTED_STOCKS);
+        JButton continueButton = new JButton("Continue");
+        continueButton.addActionListener(event -> {
+            new BacktesterGUI((String) stocks.getSelectedItem());
             frame.dispose();
         });
 
-        dropdown = new JComboBox<>(stockList);
-        this.selectedStock = (String) dropdown.getSelectedItem();
-        dropdown.addActionListener(e -> {
-            this.selectedStock = (String) dropdown.getSelectedItem();
-        });
+        JPanel content = new JPanel(new GridLayout(0, 1, 0, 6));
+        content.setBorder(BorderFactory.createEmptyBorder(20, 40, 20, 40));
+        content.add(new JLabel("Select a stock:"));
+        content.add(stocks);
+        content.add(continueButton);
 
-        panel.setBorder(BorderFactory.createEmptyBorder(25, 50, 25, 50));
-        panel.setLayout(new GridLayout(0, 1, 0, 1));
-        
-        panel.add(label);
-        panel.add(dropdown);
-        panel.add(button);
-        
-        
-        frame.add(panel, BorderLayout.CENTER);
+        frame.add(content, BorderLayout.CENTER);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setTitle("TradeScope - Stock Selector");
-        frame.setPreferredSize(new java.awt.Dimension(300, 150));
+        frame.setPreferredSize(new Dimension(340, 165));
+        frame.setResizable(false);
         frame.pack();
+        frame.setLocationRelativeTo(null);
         frame.setVisible(true);
     }
-} 
+}
